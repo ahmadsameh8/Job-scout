@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Job Scout</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+<div class="workspace">
+  <aside class="sidebar">
+    <div class="brand"><span class="mark" aria-hidden="true">↗</span><h1>Job Scout</h1></div>
+    <nav class="tabs" aria-label="Job Scout views">
+      <button class="tab active" data-queue="" aria-pressed="true">Today</button>
+      <button class="tab" data-queue="applications" aria-pressed="false">Applications</button>
+      <div class="nav-divider" aria-hidden="true"></div>
+      <button class="tab" data-queue="fresh_hiring" aria-pressed="false">Fresh hiring posts</button>
+      <button class="tab" data-queue="verified_openings" aria-pressed="false">Verified openings</button>
+      <button class="tab" data-queue="startup_watchlist" aria-pressed="false">Startup watchlist</button>
+      <button class="tab" data-queue="old_posts" aria-pressed="false">Old posts</button>
+    </nav>
+    <div class="sidebar-footer">
+      <a href="#activity">Collection and activity</a>
+      <a href="/export.csv">Export CSV</a>
+    </div>
+  </aside>
+  <main>
+    <header class="page-header">
+      <div><h2 id="view-title">Today</h2><p id="view-description">Review AI roles and check where you can work.</p></div>
+      <div class="actions">
+        <button id="intake" class="quiet">Add a link</button>
+        <button id="collect">Refresh leads</button>
+      </div>
+    </header>
+    <a class="health" href="#activity"><span id="health">Checking collection status…</span><small id="last"></small></a>
+    <p id="load-error" class="notice" role="status" hidden></p>
+    <details id="social-panel" class="panel social-panel">
+      <summary><span>Search LinkedIn &amp; X</span><small id="social-summary"></small></summary>
+      <div class="social-tools">
+        <div class="social-fields">
+    <label>Search market<select id="search-market">
+      <option value="">Worldwide remote</option><option>Egypt</option><option>Austria</option><option>Poland</option>
+      <option>Europe</option><option>Canada</option><option>United States</option>
+    </select></label>
+    <label>Role focus<select id="search-focus">
+      <option value="">All role titles</option>
+      <option value="applied">Applied AI &amp; agents</option><option value="research">Research &amp; evaluation</option>
+      <option value="systems">ML systems &amp; software</option>
+    </select></label>
+        </div>
+        <p id="coverage" class="notice" hidden></p>
+        <div class="actions"><button id="social-search" class="quiet">Search &amp; import</button></div>
+        <p class="social-hint">The import checks every role title across the configured markets and moves earlier posts to Old posts after a successful batch. The filters above narrow the links below.</p>
+        <p id="social-status" role="status" hidden></p>
+        <div id="role-searches" class="table-wrap">Loading role searches…</div>
+      </div>
+    </details>
+  <section id="alerts" aria-live="polite" hidden><h3>Fresh matches</h3><div id="alert-list"></div></section>
+  <section class="toolbar" aria-label="Lead filters">
+    <div class="filters primary-filters">
+      <input id="search" type="search" placeholder="Find a role, company, or skill" aria-label="Filter saved leads">
+      <select id="market" aria-label="Saved lead market">
+        <option value="">Any market</option><option value="egypt">Egypt</option>
+        <option value="austria">Austria</option><option value="poland">Poland</option><option value="europe">Europe</option>
+        <option value="canada">Canada</option><option value="us">United States</option>
+      </select>
+    </div>
+    <details class="panel filter-panel">
+      <summary>More filters <small id="filter-count"></small></summary>
+      <div class="filters secondary-filters">
+      <select id="location" aria-label="Location eligibility">
+        <option value="">Eligible and unconfirmed</option><option>Egypt eligible</option>
+        <option>Needs confirmation</option><option>Excluded</option><option value="all">All locations</option>
+      </select>
+      <select id="track" aria-label="Role type">
+        <option value="">All role types</option><option value="job">Engineering roles</option>
+        <option value="research_assistant">Paid research assistant</option><option value="contract">Long-term contract</option>
+        <option value="part_time">Part-time</option><option value="funded_study">Funded study</option>
+      </select>
+      <select id="status" aria-label="Application status"><option value="">All active statuses</option></select>
+      </div>
+    </details>
+  </section>
+  <p id="count" class="results-head">Loading…</p>
+  <section id="results" aria-live="polite"></section>
+  <details id="activity" class="panel source-panel">
+    <summary>Collection and activity</summary>
+    <div class="activity-content">
+      <h3>Collection history</h3><div id="sources"></div>
+      <h3>Last 14 days by discovery source</h3>
+      <div class="stats">
+        <div><b id="eligible">0</b><span>Egypt-eligible leads</span></div>
+        <div><b id="applications">0</b><span>Applications</span></div>
+        <div><b id="replies">0</b><span>Replies</span></div>
+        <div><b id="interviews">0</b><span>Interviews</span></div>
+      </div>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Source</th><th>Egypt-eligible</th><th>Applications</th><th>Replies</th><th>Interviews</th></tr></thead>
+        <tbody id="metrics"></tbody>
+      </table></div>
+    </div>
+  </details>
+  </main>
+</div>
+<dialog id="detail" aria-labelledby="detail-title">
+  <div class="dialog-head detail-head"><button id="close" class="quiet">Close</button></div>
+  <div id="detail-body"></div>
+</dialog>
+<dialog id="intake-dialog" aria-labelledby="intake-title">
+  <div class="dialog-head"><h2 id="intake-title">Add a link</h2><button id="close-intake" class="quiet">Close</button></div>
+  <form id="intake-form">
+    <label>Queue<select name="queue" id="intake-queue"><option value="fresh_hiring">Fresh hiring post</option><option value="startup_watchlist">Startup watchlist</option></select></label>
+    <label>Original URL<input required type="url" name="url"></label>
+    <label>Role or announcement title<input required name="title" maxlength="300"></label>
+    <label>Company or lab<input name="company" maxlength="200"></label>
+    <label>Published date<input type="date" name="published"></label>
+    <div id="post-fields" class="intake-fields">
+      <label>Role location<input name="location" maxlength="500"></label>
+      <label>Official job listing URL<input type="url" name="official_url"></label>
+      <label>Employer application URL<input type="url" name="apply_url"></label>
+      <label>Public professional profile URL<input type="url" name="contact_url"></label>
+    </div>
+    <div id="watch-fields" class="intake-fields" hidden>
+      <label>Funding stage<select name="stage"><option value="seed">Seed</option><option value="pre-seed">Pre-seed</option></select></label>
+      <label>What the startup builds<input name="product" maxlength="500"></label>
+      <label>Relevant team or founders<input name="team" maxlength="500"></label>
+      <label>Careers page URL<input type="url" name="careers_url"></label>
+    </div>
+    <label>Public excerpt<textarea name="body" maxlength="12000" placeholder="Paste the role, location and application wording."></textarea></label>
+    <button type="submit">Save lead</button>
+  </form>
+</dialog>
+<div id="toast" role="status" hidden></div>
+</body>
+</html>

@@ -1,0 +1,22 @@
+services:
+  scout:
+    build: .
+    restart: unless-stopped
+    init: true
+    env_file: .env
+    environment:
+      SCOUT_DB: /data/jobs.sqlite
+    ports:
+      - "127.0.0.1:8765:8765"
+    volumes:
+      - scout-data:/data
+      - ./config.json:/app/config.json:ro
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+volumes:
+  scout-data:

@@ -1,0 +1,248 @@
+{
+  "profile": {
+    "name": "Ahmad Abdelaal",
+    "target_max_years": 3,
+    "skills": [
+      {
+        "name": "Python",
+        "terms": [
+          "Python"
+        ],
+        "weight": 8
+      },
+      {
+        "name": "LLMs & NLP",
+        "terms": [
+          "LLM",
+          "LLMs",
+          "NLP",
+          "natural language",
+          "language model"
+        ],
+        "weight": 12
+      },
+      {
+        "name": "RAG & search",
+        "terms": [
+          "RAG",
+          "retrieval",
+          "semantic search"
+        ],
+        "weight": 12
+      },
+      {
+        "name": "Agents",
+        "terms": [
+          "LangGraph",
+          "LangChain",
+          "agentic",
+          "multi-agent",
+          "AI agents"
+        ],
+        "weight": 10
+      },
+      {
+        "name": "Legal / document AI",
+        "terms": [
+          "legal",
+          "regulatory",
+          "compliance",
+          "OCR",
+          "document extraction",
+          "contract intelligence"
+        ],
+        "weight": 10
+      },
+      {
+        "name": "Deep learning",
+        "terms": [
+          "PyTorch",
+          "TensorFlow",
+          "transformers",
+          "deep learning"
+        ],
+        "weight": 8
+      },
+      {
+        "name": "Research",
+        "terms": [
+          "research",
+          "evaluation",
+          "fine-tuning",
+          "publication"
+        ],
+        "weight": 7
+      },
+      {
+        "name": "Knowledge graphs",
+        "terms": [
+          "knowledge graph",
+          "Neo4j",
+          "ontology"
+        ],
+        "weight": 8
+      },
+      {
+        "name": "Multilingual",
+        "terms": [
+          "Arabic",
+          "multilingual",
+          "cross-language"
+        ],
+        "weight": 8
+      },
+      {
+        "name": "Product engineering",
+        "terms": [
+          "FastAPI",
+          "Docker",
+          "TypeScript",
+          "backend",
+          "Next.js"
+        ],
+        "weight": 7
+      }
+    ]
+  },
+  "http_timeout": 10,
+  "per_host_delay": 0.8,
+  "workers": 3,
+  "boards": [
+    {
+      "type": "ashby",
+      "board": "cohere",
+      "company": "Cohere"
+    },
+    {
+      "type": "ashby",
+      "board": "mistral.ai",
+      "company": "Mistral AI"
+    },
+    {
+      "type": "ashby",
+      "board": "supabase",
+      "company": "Supabase"
+    },
+    {
+      "type": "ashby",
+      "board": "langchain",
+      "company": "LangChain"
+    },
+    {
+      "type": "ashby",
+      "board": "modal",
+      "company": "Modal"
+    },
+    {
+      "type": "greenhouse",
+      "board": "anthropic",
+      "company": "Anthropic"
+    },
+    {
+      "type": "ashby",
+      "board": "ElevenLabs",
+      "company": "ElevenLabs"
+    },
+    {
+      "type": "ashby",
+      "board": "pluralis-research",
+      "company": "Pluralis Research"
+    },
+    {
+      "type": "ashby",
+      "board": "livekit",
+      "company": "LiveKit"
+    },
+    {
+      "type": "ashby",
+      "board": "a2zradiology",
+      "company": "a2z Radiology AI"
+    }
+  ],
+  "pages": [
+    {
+      "url": "https://www.erthdev.com/en/careers/ai-ml-engineer",
+      "title": "AI / ML Engineer",
+      "company": "ErthDev",
+      "location": "Egypt \u2014 Fully Remote",
+      "employment_type": "Part-time"
+    },
+    {
+      "url": "https://jobs.smartrecruiters.com/sportradar/744000160916399",
+      "title": "Forward Deployed AI Engineer",
+      "company": "Sportradar",
+      "location": "Vienna, Austria (on-site)",
+      "employment_type": "Full-time"
+    },
+    {
+      "url": "https://jobs.smartrecruiters.com/sportradar/744000158083869",
+      "title": "Forward Deployed AI Engineer",
+      "company": "Sportradar",
+      "location": "Warsaw, Poland (on-site)",
+      "employment_type": "Full-time"
+    },
+    {
+      "url": "https://canonical.com/careers/5703396",
+      "title": "Python and Kubernetes Software Engineer - Data, Workflows, AI/ML & Analytics",
+      "company": "Canonical",
+      "location": "Home based - Worldwide"
+    }
+  ],
+  "search": {
+    "enabled": true,
+    "provider": "auto",
+    "queries_per_run": 3,
+    "queries_templates": [
+      "site:linkedin.com/jobs/view \"{role}\" (remote OR worldwide OR Egypt OR Cairo OR Austria OR Vienna OR Poland OR Warsaw OR Europe OR EMEA OR Canada OR \"United States\" OR USA)",
+      "site:linkedin.com/posts \"{role}\" hiring (remote OR worldwide OR Egypt OR Cairo OR Austria OR Vienna OR Poland OR Warsaw OR Europe OR EMEA OR Canada OR USA)"
+    ]
+  },
+  "x": {
+    "enabled": true,
+    "queries_per_run": 2,
+    "max_results": 25,
+    "index_queries_per_run": 3,
+    "index_queries_templates": [
+      "site:x.com \"{role}\" (hiring OR recruiting) (remote OR worldwide OR \"work from anywhere\" OR Egypt OR Austria OR Poland OR Europe OR EMEA OR Canada OR USA)"
+    ],
+    "queries_templates": [
+      "\"{role}\" (hiring OR recruiting OR \"join our team\") (remote OR worldwide OR \"work from anywhere\" OR Egypt OR Austria OR Poland OR Europe OR Canada OR USA OR EMEA) -is:retweet lang:en"
+    ]
+  },
+  "rss_feeds": [],
+  "funding_feeds": [
+    {
+      "url": "https://team8.vc/feed/"
+    },
+    {
+      "url": "https://sosv.com/feed/"
+    },
+    {
+      "url": "https://www.ycombinator.com/blog/rss"
+    }
+  ],
+  "funding_announcements": [
+    {
+      "url": "https://team8.vc/why-we-invested-in-plurai/",
+      "title": "Plurai raises seed funding",
+      "stage": "seed",
+      "company": "Plurai",
+      "published": "2026-11-09",
+      "careers_url": "https://www.plurai.ai/careers",
+      "product": "Simulation and evaluation infrastructure for self-improving AI agents.",
+      "team": "Co-founders Ilan and Elad, as identified by lead investor Team8."
+    },
+    {
+      "url": "https://www.tano.ai/news/tano-raises-4m-seed-round",
+      "title": "Tano announces seed round",
+      "company": "Tano",
+      "stage": "seed",
+      "published": "2026-11-11",
+      "careers_url": "https://www.tano.ai/careers",
+      "product": "AI agents that help brands manage creator advertising campaigns.",
+      "team": "Creator campaign and AI agent engineering teams."
+    }
+  ],
+  "interval_hours": 4,
+  "max_response_bytes": 20000000
+}
