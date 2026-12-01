@@ -6,7 +6,7 @@ if [ ! -f .env ]; then
   python3 - <<'PY'
 from pathlib import Path
 import secrets
-Path('.env').write_text('BRAVE_API_KEY=\nX_BEARER_TOKEN=\nSCOUT_PASSWORD='+secrets.token_urlsafe(32)+'\n')
+Path('.env').write_text('BRAVE_API_KEY=\nSERPER_API_KEY=\nSERPAPI_API_KEY=\nX_BEARER_TOKEN=\nSCOUT_PASSWORD='+secrets.token_urlsafe(32)+'\n')
 PY
 fi
 docker compose up --build -d

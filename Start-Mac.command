@@ -7,7 +7,7 @@ if /usr/bin/curl --silent --fail --max-time 2 --noproxy '*' http://127.0.0.1:876
   exit
 fi
 
-python3 scout.py run &
+python3 scout.py serve &
 scout_process=$!
 trap 'kill "$scout_process" 2>/dev/null || true' EXIT INT TERM
 sleep 1

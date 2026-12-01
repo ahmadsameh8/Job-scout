@@ -1,7 +1,6 @@
 """Read-only, bounded source adapters. No cookies or logged-in scraping."""
 import concurrent.futures
 import contextlib
-import fcntl
 import ipaddress
 import json
 import ssl
@@ -13,6 +12,8 @@ import time
 import urllib.error
 import urllib.parse as U
 import urllib.request as R
+import browser_scan
+import focus_sources
 import urllib.robotparser
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
@@ -23,60 +24,112 @@ from core import Store,analyze,canonical,plain,queue_for,relevant,now
 from matching import CORE, FRESH, HIRING, SEED, VERIFIED, WATCH, lines, recent, timestamp
 
 AGENT='JobScout/2.0 (personal low-volume job discovery)'
+SOCIAL_HOSTS = ('linkedin.com', 'x.com', 'twitter.com')
+API_HOSTS = {'www.bing.com', 'api.ashbyhq.com', 'boards-api.greenhouse.io', 'api.lever.co', 'api.eu.lever.co',
+             'api.x.com', 'api.search.brave.com', 'himalayas.app', 'remotive.com', 'remoteok.com',
+             'hn.algolia.com', 'google.serper.dev', 'serpapi.com', 'jobicy.com',
+             'weworkremotely.com'}
+
+
+def is_social_host(host):
+    return any(host == h or host.endswith('.' + h) for h in SOCIAL_HOSTS)
+
+
 class HTTP:
-    def __init__(self,config):
-        self.timeout=config.get('http_timeout',10);self.max_response=max(5_000_000,min(20_000_000,config.get('max_response_bytes',10_000_000)));self.delay=config.get('per_host_delay',1);self.last={};self.robot={};self.lock=threading.Lock()
-        self.proxy_hosts={'www.bing.com','api.ashbyhq.com','boards-api.greenhouse.io','api.lever.co','api.eu.lever.co','api.x.com','api.search.brave.com'}
-        for s in config.get('pages',[])+config.get('rss_feeds',[])+config.get('funding_feeds',[]):
-            h=U.urlsplit(s['url']).hostname
-            if h:self.proxy_hosts.update({h,h.removeprefix('www.'),'www.'+h.removeprefix('www.')})
-    def validate(self,url):
-        p=U.urlsplit(url);h=p.hostname
-        if p.scheme not in ('http','https') or not h or p.username or p.password or p.port not in (None,80,443):raise ValueError('Public HTTP(S) URLs only')
-        if h=='linkedin.com' or h.endswith('.linkedin.com') or h in ('x.com','twitter.com') or h.endswith(('.x.com','.twitter.com')):
-            if h != 'api.x.com':raise ValueError('Use the public index, API or manual intake for social posts')
-        if h=='localhost' or h.endswith(('.local','.internal','.localhost')):raise ValueError('Local network URLs are blocked')
-        try:literal=ipaddress.ip_address(h)
-        except ValueError:literal=None
-        if literal and not literal.is_global:raise ValueError('Private IP addresses are blocked')
+    """Polite, bounded HTTP client: public hosts only, per-host delay, size cap, optional robots.txt."""
+
+    def __init__(self, config):
+        self.timeout = config.get('http_timeout', 10)
+        self.max_response = max(5_000_000, min(20_000_000, config.get('max_response_bytes', 10_000_000)))
+        self.delay = config.get('per_host_delay', 1)
+        self.host_delays = config.get('host_delays', {})
+        self.last = {}
+        self.robot = {}
+        self.lock = threading.Lock()
+        # Hosts that may be reachable only through a proxy (DNS fails locally but the proxy resolves them).
+        self.proxy_hosts = set(API_HOSTS)
+        for s in config.get('pages', []) + config.get('rss_feeds', []) + config.get('funding_feeds', []):
+            h = U.urlsplit(s['url']).hostname
+            if h:
+                self.proxy_hosts.update({h, h.removeprefix('www.'), 'www.' + h.removeprefix('www.')})
+
+    def validate(self, url):
+        """Reject credentials, odd ports, social sites (except the X API) and private network targets."""
+        p = U.urlsplit(url)
+        h = p.hostname
+        if p.scheme not in ('http', 'https') or not h or p.username or p.password or p.port not in (None, 80, 443):
+            raise ValueError('Public HTTP(S) URLs only')
+        linkedin_public_search = h == 'www.linkedin.com' and p.path.startswith('/jobs-guest/')
+        if is_social_host(h) and h != 'api.x.com' and not linkedin_public_search:
+            raise ValueError('Use the public index, API or manual intake for social posts')
+        if h == 'localhost' or h.endswith(('.local', '.internal', '.localhost')):
+            raise ValueError('Local network URLs are blocked')
         try:
-            addresses=socket.getaddrinfo(h,p.port or 443,type=socket.SOCK_STREAM)
-            if any(not ipaddress.ip_address(a[4][0]).is_global for a in addresses):raise ValueError('Private network target blocked')
+            literal = ipaddress.ip_address(h)
+        except ValueError:
+            literal = None
+        if literal and not literal.is_global:
+            raise ValueError('Private IP addresses are blocked')
+        try:
+            addresses = socket.getaddrinfo(h, p.port or 443, type=socket.SOCK_STREAM)
+            if any(not ipaddress.ip_address(a[4][0]).is_global for a in addresses):
+                raise ValueError('Private network target blocked')
         except socket.gaierror:
-            if not (R.getproxies() and h in self.proxy_hosts):raise
+            if not (R.getproxies() and h in self.proxy_hosts):
+                raise
         return p
-    def get(self,url,headers=None,robots=False):
-        p=self.validate(url)
-        if robots:
-            if p.hostname=='linkedin.com' or p.hostname.endswith(('.linkedin.com','.x.com','.twitter.com')) or p.hostname in ('x.com','twitter.com'):raise ValueError('Use search/API/import for social posts')
-            root=U.urlunsplit((p.scheme,p.netloc,'/robots.txt','',''))
-            if root not in self.robot:
-                rp=urllib.robotparser.RobotFileParser(root)
-                try:rp.parse(self.get(root)[0].splitlines())
-                except urllib.error.HTTPError as e:
-                    if e.code==404:rp.parse([])
-                    else:raise ValueError('robots.txt unavailable; page skipped') from None
-                self.robot[root]=rp
-            if not self.robot[root].can_fetch(AGENT,url):raise ValueError('Disallowed by robots.txt')
+
+    def allowed_by_robots(self, p, url):
+        root = U.urlunsplit((p.scheme, p.netloc, '/robots.txt', '', ''))
+        if root not in self.robot:
+            rp = urllib.robotparser.RobotFileParser(root)
+            try:
+                rp.parse(self.get(root)[0].splitlines())
+            except urllib.error.HTTPError as e:
+                if e.code != 404:
+                    raise ValueError('robots.txt unavailable; page skipped') from None
+                rp.parse([])
+            self.robot[root] = rp
+        return self.robot[root].can_fetch(AGENT, url)
+
+    def wait_turn(self, host):
         with self.lock:
-            pause=self.delay-(time.monotonic()-self.last.get(p.hostname,0))
-            if pause>0:time.sleep(pause)
-            self.last[p.hostname]=time.monotonic()
-        client=self
+            pause = self.host_delays.get(host, self.delay) - (time.monotonic() - self.last.get(host, 0))
+            if pause > 0:
+                time.sleep(pause)
+            self.last[host] = time.monotonic()
+
+    def get(self, url, headers=None, robots=False, data=None):
+        p = self.validate(url)
+        if robots and not self.allowed_by_robots(p, url):
+            raise ValueError('Disallowed by robots.txt')
+        self.wait_turn(p.hostname)
+        client = self
+
         class Redirect(R.HTTPRedirectHandler):
-            def redirect_request(self,req,fp,code,msg,hdrs,newurl):
+            def redirect_request(self, req, fp, code, msg, hdrs, newurl):
                 client.validate(newurl)
-                if headers and U.urlsplit(newurl).netloc!=p.netloc:raise ValueError('Authenticated cross-origin redirect blocked')
-                return super().redirect_request(req,fp,code,msg,hdrs,newurl)
-        req=R.Request(url,headers={'User-Agent':AGENT,**(headers or {})})
+                if headers and U.urlsplit(newurl).netloc != p.netloc:
+                    raise ValueError('Authenticated cross-origin redirect blocked')
+                return super().redirect_request(req, fp, code, msg, hdrs, newurl)
+
+        req = R.Request(url, data=data, headers={'User-Agent': AGENT, **(headers or {})})
         context = ssl.create_default_context()
         if not ssl.get_default_verify_paths().cafile and Path('/etc/ssl/cert.pem').is_file():
             context.load_verify_locations('/etc/ssl/cert.pem')
-        with R.build_opener(Redirect(), R.HTTPSHandler(context=context)).open(req,timeout=self.timeout) as response:
-            data=response.read(self.max_response+1)
-            if len(data)>self.max_response:raise ValueError('Response exceeds configured size limit')
-            return data.decode(response.headers.get_content_charset() or 'utf-8',errors='replace'),response.geturl()
-    def json(self,url,headers=None):return json.loads(self.get(url,headers)[0])
+        with R.build_opener(Redirect(), R.HTTPSHandler(context=context)).open(req, timeout=self.timeout) as response:
+            data = response.read(self.max_response + 1)
+            if len(data) > self.max_response:
+                raise ValueError('Response exceeds configured size limit')
+            return data.decode(response.headers.get_content_charset() or 'utf-8', errors='replace'), response.geturl()
+
+    def json(self, url, headers=None, body=None):
+        """GET `url`, or POST `body` (a JSON-serialisable value) when given."""
+        if body is None:
+            return json.loads(self.get(url, headers)[0])
+        return json.loads(self.get(url, {'Content-Type': 'application/json', **(headers or {})},
+                                   data=json.dumps(body).encode())[0])
+
 
 def board(http,spec):
     kind=spec['type']; slug=U.quote(spec['board'],safe=''); result=[]
@@ -153,8 +206,19 @@ def search(http,provider,query):
     elif provider=='brave':
         key=os.environ.get('BRAVE_API_KEY')
         if not key:raise ValueError('BRAVE_API_KEY missing; no request made')
-        response=http.json('https://api.search.brave.com/res/v1/web/search?'+U.urlencode({'q':query,'count':20,'freshness':'pm'}),{'X-Subscription-Token':key})
+        response=http.json('https://api.search.brave.com/res/v1/web/search?'+U.urlencode({'q':query,'count':20,'freshness':'pw'}),{'X-Subscription-Token':key})
         data=[dict(url=j['url'],title=plain(j.get('title','')),body=plain(j.get('description','')),verification='snippet') for j in response.get('web',{}).get('results',[])]
+    elif provider=='serper':
+        key=os.environ.get('SERPER_API_KEY')
+        if not key:raise ValueError('SERPER_API_KEY missing; no request made')
+        response=http.json('https://google.serper.dev/search',{'X-API-KEY':key},{'q':query,'num':20,'tbs':'qdr:w'})
+        data=[dict(url=j['link'],title=plain(j.get('title','')),body=plain(j.get('snippet','')),verification='snippet') for j in response.get('organic',[])]
+    elif provider=='serpapi':
+        key=os.environ.get('SERPAPI_API_KEY')
+        if not key:raise ValueError('SERPAPI_API_KEY missing; no request made')
+        response=http.json('https://serpapi.com/search.json?'+U.urlencode({'engine':'google','q':query,'num':20,'tbs':'qdr:w','api_key':key}))
+        if response.get('error'):raise ValueError('SerpApi error: '+str(response['error'])[:100])
+        data=[dict(url=j['link'],title=plain(j.get('title','')),body=plain(j.get('snippet','')),verification='snippet') for j in response.get('organic_results',[])]
     else:raise ValueError('Unknown search provider')
     sites=re.findall(r'site:([^\s)]+)',query)
     def allowed(url):
@@ -345,6 +409,169 @@ def watch_careers(http, spec):
     return results
 
 
+MAX_POST_AGE_DAYS = 7
+HIMALAYAS_SEARCH = 'https://himalayas.app/jobs/api/search?'
+
+
+def himalayas(http, query, country='Egypt', pages=2):
+    """Remote roles from Himalayas whose structured location rules admit `country`.
+
+    Himalayas returns 20 results per page; an empty locationRestrictions list means worldwide.
+    """
+    results = []
+    for page_number in range(1, max(1, pages) + 1):
+        params = {'q': query, 'country': country}
+        if page_number > 1:
+            params['page'] = page_number
+        data = http.json(HIMALAYAS_SEARCH + U.urlencode(params))
+        jobs = data.get('jobs')
+        if not isinstance(jobs, list):
+            raise ValueError('Incomplete Himalayas response')
+        for j in jobs:
+            url = j.get('guid') or j.get('applicationLink')
+            if not url or not j.get('title'):
+                continue
+            expiry = _epoch(j.get('expiryDate'))
+            if expiry and expiry < datetime.now(timezone.utc):
+                continue
+            allowed = [c for c in j.get('locationRestrictions') or [] if isinstance(c, str)]
+            if not allowed:
+                location, policy = 'Remote, Worldwide', 'Hiring countries: worldwide'
+            elif any(c.casefold() == country.casefold() for c in allowed):
+                location = f'Remote; {country}'
+                policy = f'Hiring countries: {", ".join(allowed[:12])}' + (f' and {len(allowed) - 12} more including {country}' if len(allowed) > 12 else '')
+            else:
+                location, policy = 'Remote; ' + ', '.join(allowed[:8]), 'Hiring countries: ' + ', '.join(allowed)
+            published = _epoch(j.get('pubDate'))
+            results.append(dict(
+                url=url, title=j['title'], company=j.get('companyName') or '', location=location,
+                body=plain(j.get('description') or j.get('excerpt') or ''), hiring_policy=policy,
+                published=published.isoformat() if published else None,
+                apply_url=j.get('applicationLink'), employment_type=j.get('employmentType'),
+                workplace_type='Remote', verification='listed',
+            ))
+        if len(jobs) < 20:
+            break
+    return results
+
+
+def remotive(http, query):
+    """Remote roles from Remotive (many are startups); location text is Remotive's hiring-region field."""
+    data = http.json('https://remotive.com/api/remote-jobs?' + U.urlencode({'search': query, 'limit': 50}))
+    if not isinstance(data.get('jobs'), list):
+        raise ValueError('Incomplete Remotive response')
+    results = []
+    for j in data['jobs']:
+        if not j.get('url') or not j.get('title'):
+            continue
+        region = (j.get('candidate_required_location') or '').strip()
+        results.append(dict(
+            url=j['url'], title=j['title'], company=j.get('company_name') or '',
+            location='Remote; ' + region if region else 'Remote',
+            body=plain(j.get('description') or ''), published=j.get('publication_date'),
+            employment_type=(j.get('job_type') or '').replace('_', ' ') or None,
+            workplace_type='Remote', verification='listed'))
+    return results
+
+
+def remoteok(http, tag):
+    """Remote roles from RemoteOK for one tag (first array element is a legal notice, not a job)."""
+    data = http.json('https://remoteok.com/api?' + U.urlencode({'tag': tag}))
+    if not isinstance(data, list):
+        raise ValueError('Incomplete RemoteOK response')
+    results = []
+    for j in data:
+        if not isinstance(j, dict) or not j.get('url') or not j.get('position'):
+            continue
+        region = (j.get('location') or '').strip()
+        results.append(dict(
+            url=j['url'], title=j['position'], company=j.get('company') or '',
+            location='Remote; ' + region if region else 'Remote',
+            body=plain(j.get('description') or ''), published=j.get('date'),
+            apply_url=j.get('apply_url'), workplace_type='Remote', verification='listed'))
+    return results
+
+
+def jobicy(http, tag):
+    """Remote roles from Jobicy for one tag; `jobGeo` is its hiring region."""
+    data = http.json('https://jobicy.com/api/v2/remote-jobs?' + U.urlencode({'count': 50, 'tag': tag}))
+    if not isinstance(data.get('jobs'), list):
+        raise ValueError('Incomplete Jobicy response')
+    results = []
+    for j in data['jobs']:
+        if not j.get('url') or not j.get('jobTitle'):
+            continue
+        region = (j.get('jobGeo') or '').strip()
+        kind = j.get('jobType')
+        results.append(dict(
+            url=j['url'], title=plain(j['jobTitle']), company=plain(j.get('companyName') or ''),
+            location='Remote; ' + region if region else 'Remote',
+            body=plain(j.get('jobDescription') or j.get('jobExcerpt') or ''), published=j.get('pubDate'),
+            employment_type=', '.join(kind) if isinstance(kind, list) else (kind or None),
+            workplace_type='Remote', verification='listed'))
+    return results
+
+
+def weworkremotely(http, category):
+    """Remote roles from a We Work Remotely category RSS feed ("Company: Title", plus a region element)."""
+    root = ET.fromstring(http.get(f'https://weworkremotely.com/categories/{U.quote(category, safe="-")}.rss')[0])
+    results = []
+    for entry in root.findall('.//item'):
+        def get(tag):
+            node = entry.find(tag)
+            return (node.text or '').strip() if node is not None else ''
+        url, raw_title = get('link'), plain(get('title'))
+        if not url.startswith('https://') or not raw_title:
+            continue
+        company, _, title = raw_title.partition(': ')
+        if not title:
+            company, title = '', raw_title
+        published = get('pubDate')
+        try:
+            published = parsedate_to_datetime(published).isoformat()
+        except (ValueError, TypeError):
+            published = None
+        region = get('region')
+        results.append(dict(
+            url=url, title=title, company=company, location='Remote; ' + region if region else 'Remote',
+            body=plain(get('description')), published=published, workplace_type='Remote', verification='listed'))
+    return results
+
+
+def hn_hiring(http, query):
+    """Startup hiring comments from the latest monthly 'Ask HN: Who is hiring?' thread.
+
+    Comments are free text ("Company | Role | Location | ..."), so they go to the fresh-posts queue.
+    """
+    threads = http.json('https://hn.algolia.com/api/v1/search_by_date?tags=story,author_whoishiring&hitsPerPage=6')
+    thread = next((h for h in threads.get('hits', []) if 'who is hiring' in (h.get('title') or '').casefold()), None)
+    if not thread:
+        raise ValueError('No Who is hiring thread found')
+    params = {'tags': 'comment,story_' + thread['objectID'], 'query': query, 'hitsPerPage': 100}
+    data = http.json('https://hn.algolia.com/api/v1/search_by_date?' + U.urlencode(params))
+    if not isinstance(data.get('hits'), list):
+        raise ValueError('Incomplete Hacker News response')
+    results = []
+    for h in data['hits']:
+        text = plain(h.get('comment_text') or '')
+        if not text or h.get('parent_id') != int(thread['objectID']):
+            continue  # skip replies; only top-level comments are job posts
+        head = [p.strip() for p in text.split('\n', 1)[0].split('|')]
+        results.append(dict(
+            url='https://news.ycombinator.com/item?id=' + h['objectID'],
+            title=head[1] if len(head) > 1 and head[1] else head[0][:120],
+            company=head[0][:80], location=head[2] if len(head) > 2 else '',
+            body=text, published=h.get('created_at')))
+    return results
+
+
+def _epoch(value):
+    try:
+        return datetime.fromtimestamp(int(value), timezone.utc)
+    except (TypeError, ValueError, OverflowError, OSError):
+        return None
+
+
 def alert_feed(http,spec):
     result = parse_rss(http.get(spec['url'])[0])
     for item in result:
@@ -352,21 +579,42 @@ def alert_feed(http,spec):
     return result
 
 
+def _try_lock(f):
+    """Take an exclusive, non-blocking lock on an open file (POSIX flock, or msvcrt on Windows)."""
+    if os.name == 'nt':
+        import msvcrt
+        f.seek(0)
+        msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+    else:
+        import fcntl
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+def _unlock(f):
+    if os.name == 'nt':
+        import msvcrt
+        f.seek(0)
+        msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+    else:
+        import fcntl
+        fcntl.flock(f, fcntl.LOCK_UN)
+
+
 @contextlib.contextmanager
 def collection_lock(path):
     p=Path(str(path)+'.lock');p.parent.mkdir(parents=True,exist_ok=True)
     with p.open('a') as f:
-        try:fcntl.flock(f,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        except BlockingIOError:raise RuntimeError('Another collector is active') from None
+        try:_try_lock(f)
+        except OSError:raise RuntimeError('Another collector is active') from None
         try:yield
-        finally:fcntl.flock(f,fcntl.LOCK_UN)
+        finally:_unlock(f)
 
 
 def configured_queries(settings, key='queries'):
     templates = settings.get(key + '_templates', [])
     queries = list(settings.get(key, []))
     if templates:
-        groups = json.loads(Path(__file__).with_name('static').joinpath('social-roles.json').read_text())
+        groups = json.loads(Path(__file__).with_name('static').joinpath('social-roles.json').read_text(encoding='utf-8'))
         queries.extend(template.replace('{role}', role)
                        for roles in groups.values() for role in roles for template in templates)
     return list(dict.fromkeys(queries))
@@ -381,130 +629,277 @@ def rotate_queries(store, queries, cursor, limit):
     return rotated
 
 
-def collect(config,path,http=None,only=None):
-    with collection_lock(path):
-        store=Store(path);http=http or HTTP(config);started=now()
-        runid=store.db.execute('INSERT INTO runs(started,summary) VALUES(?,?)',(started,'{}')).lastrowid;store.db.commit()
-        tasks=[]
-        social_only = (only or '').casefold() == 'social'
-        def add(name,fn,args,auth=False,social=False):
-            if only is None or (social_only and social) or (not social_only and only.casefold() in name.casefold()):
-                tasks.append((name,fn,args,auth))
-        for entry in config.get('funding_announcements',[]):
-            if recent(entry.get('published'),days=30):
-                add('funding:curated:'+entry['company'],lambda item:[{**item,'queue':WATCH}],(entry,))
-        for s in config.get('funding_feeds',[]):
-            add('funding:'+s['url'],funding_feed,(http,s))
-        known = {(s['type'],s['board'].casefold(),s.get('region')):s for s in config.get('boards',[]) if s.get('enabled',True)}
-        discovered = {}
-        existing_jobs = store.jobs()
-        previous_posts = {canonical(post['url']) for job in existing_jobs if FRESH in job['queues']
-                          for post in job['posts']} if social_only else set()
-        for job in existing_jobs:
-            if job['queue'] == WATCH and not job['active_watch']:
-                continue
-            url = job.get('careers_url') or job.get('official_url')
-            found = ats_spec(url,job.get('board_company') or job['company'])
-            if found:
-                if job['active_watch']:
-                    found['funding_url'] = job['url']
-                discovered.setdefault((found['type'],found['board'].casefold(),found.get('region')),found)
-            elif job['active_watch'] and job.get('careers_url'):
-                add('watch:'+job['careers_url'],watch_careers,(http,job))
-        for key,spec in list(discovered.items())[:12]:
-            known.setdefault(key,spec)
-        for s in config.get('pages',[]):
-            if s.get('enabled',True):add('page:'+s['url'],page,(http,s))
-        for s in config.get('rss_feeds',[]):
-            linkedin_alert = s.get('kind') == 'linkedin'
-            add(('linkedin:' if linkedin_alert else 'rss:')+s['url'],alert_feed,(http,s),social=linkedin_alert)
-        settings=config.get('search',{});queries=configured_queries(settings)
-        provider = settings.get('provider','bing_rss')
-        if provider == 'auto':
-            provider = 'brave' if os.environ.get('BRAVE_API_KEY') else 'bing_rss'
-        if settings.get('enabled',True) and queries:
-            if social_only:
-                for query in queries:
-                    add(provider+':'+query,search,(http,provider,query),social=True)
-            elif only is None or only.casefold() in provider or only.casefold() == 'linkedin':
-                cap = max(1, min(100, settings.get('queries_per_run', 12)))
-                for q in rotate_queries(store, queries, 'search_cursor', cap):
-                    add(provider+':'+q,search,(http,provider,q))
-        x=config.get('x',{})
-        source_filter = (only or '').casefold()
-        if x.get('enabled',True) and os.environ.get('X_BEARER_TOKEN'):
-            if not source_filter or social_only or source_filter in 'x:':
-                queries = configured_queries(x)
-                if not social_only:
-                    queries = rotate_queries(store, queries, 'x_search_cursor', max(1,min(10,x.get('queries_per_run',2))))
-                for q in queries:
-                    add('x:'+q,x_search,(http,q,x.get('max_results',25)),social=True)
-        elif x.get('enabled',True) and settings.get('enabled',True) and (not source_filter or social_only or source_filter in f'x_index:{provider}:'):
-            queries = configured_queries(x, 'index_queries')
-            if not social_only:
-                queries = rotate_queries(store, queries, 'x_index_cursor', max(1,min(100,x.get('index_queries_per_run',3))))
-            for query in queries:
-                add(f'x_index:{provider}:{query}',search,(http,provider,query),social=True)
-        for s in known.values():
-            add(s['type']+':'+s['board'],board,(http,s),True)
-        report=dict(started=started,sources=[],new=0,refreshed=0,candidates=0,scope=only or 'all')
+SOCIAL_PREFIXES = ('bing_rss:', 'brave:', 'x:', 'x_index:')
+INDEX_PREFIXES = ('bing_rss:', 'brave:', 'x_index:')
+NO_INDEX_WARNING = ('LinkedIn/X post search is off: the free Bing index no longer honours site: filters. '
+                    'Set SERPER_API_KEY, SERPAPI_API_KEY, BRAVE_API_KEY (or an X API token) to enable it, or use the direct search links.')
+
+
+class TaskPlan:
+    """Collects (name, fn, args, authoritative) tasks, honouring the --source / scope filter."""
+
+    def __init__(self, only):
+        self.only = (only or '').casefold() or None
+        self.social_only = self.only == 'social'
+        self.tasks = []
+
+    def selected(self, name, social=False):
+        if self.only is None:
+            return True
+        if self.social_only:
+            return social
+        return self.only in name.casefold()
+
+    def add(self, name, fn, args, auth=False, social=False):
+        if self.selected(name, social):
+            self.tasks.append((name, fn, args, auth))
+
+    def add_rotating(self, store, prefix, queries, cursor, cap, fn, make_args, social=False):
+        """Scheduled runs take `cap` queries in rotation; on-demand social search runs them all."""
+        if not any(self.selected(prefix + q, social) for q in queries):
+            return  # Don't advance the rotation cursor for filtered-out sources.
+        if not self.social_only:
+            queries = rotate_queries(store, queries, cursor, cap)
+        for q in queries:
+            self.add(prefix + q, fn, make_args(q), social=social)
+
+
+def search_provider(settings):
+    provider = settings.get('provider', 'auto')
+    if provider == 'auto':
+        # Bing's RSS index ignores site: and quoted phrases, so it only returns unrelated pages.
+        for name, variable in (('brave', 'BRAVE_API_KEY'), ('serper', 'SERPER_API_KEY'), ('serpapi', 'SERPAPI_API_KEY')):
+            if os.environ.get(variable):
+                return name
+        return None
+    return provider
+
+
+def plan_tasks(config, store, http, only, existing_jobs, browser=False):
+    plan = TaskPlan(only)
+    if config.get('focused'):
+        # LinkedIn / Google / X only (see focus_sources.py).
+        warnings = focus_sources.plan_focused(config, plan, store, http, search, x_search)
+        return plan.tasks, ' '.join(warnings)
+    for entry in config.get('funding_announcements', []):
+        if recent(entry.get('published'), days=30):
+            plan.add('funding:curated:' + entry['company'], lambda item: [{**item, 'queue': WATCH}], (entry,))
+    for s in config.get('funding_feeds', []):
+        plan.add('funding:' + s['url'], funding_feed, (http, s))
+
+    # Employer boards: configured ones plus boards discovered from saved leads (capped).
+    known = {(s['type'], s['board'].casefold(), s.get('region')): s
+             for s in config.get('boards', []) if s.get('enabled', True)}
+    discovered = {}
+    for job in existing_jobs:
+        if job['queue'] == WATCH and not job['active_watch']:
+            continue
+        url = job.get('careers_url') or job.get('official_url')
+        found = ats_spec(url, job.get('board_company') or job['company'])
+        if found:
+            if job['active_watch']:
+                found['funding_url'] = job['url']
+            discovered.setdefault((found['type'], found['board'].casefold(), found.get('region')), found)
+        elif job['active_watch'] and job.get('careers_url'):
+            plan.add('watch:' + job['careers_url'], watch_careers, (http, job))
+    for key, spec in list(discovered.items())[:12]:
+        known.setdefault(key, spec)
+
+    for s in config.get('pages', []):
+        if s.get('enabled', True):
+            plan.add('page:' + s['url'], page, (http, s))
+    for s in config.get('rss_feeds', []):
+        linkedin_alert = s.get('kind') == 'linkedin'
+        plan.add(('linkedin:' if linkedin_alert else 'rss:') + s['url'], alert_feed, (http, s), social=linkedin_alert)
+
+    remote = config.get('himalayas', {})
+    if remote.get('enabled', True):
+        country = remote.get('country', 'Egypt')
+        for q in remote.get('queries', []):
+            plan.add('himalayas:' + q, himalayas, (http, q, country, remote.get('pages', 2)))
+
+    boards = config.get('job_boards', {})
+    if boards.get('enabled', True):
+        for q in boards.get('remotive_queries', []):
+            plan.add('remotive:' + q, remotive, (http, q))
+        for t in boards.get('remoteok_tags', []):
+            plan.add('remoteok:' + t, remoteok, (http, t))
+        for t in boards.get('jobicy_tags', []):
+            plan.add('jobicy:' + t, jobicy, (http, t))
+        for c in boards.get('wwr_categories', []):
+            plan.add('wwr:' + c, weworkremotely, (http, c))
+        for q in boards.get('hn_queries', []):
+            plan.add('hn:' + q, hn_hiring, (http, q))
+
+    scan_settings = config.get('browser_scan', {})
+    if browser and scan_settings.get('enabled', True):  # Only when the user clicked Refresh: it opens a window.
+        engine = re.sub(r'\W+', '-', Path(scan_settings.get('executable_path') or scan_settings.get('channel', 'chrome')).stem.lower())
+        profile_dir = Path(__file__).with_name('data') / ('browser-profile-' + engine)  # one profile per browser
+        plan.add('browser:scan', browser_scan.scan, (scan_settings, profile_dir))
+
+    settings = config.get('search', {})
+    provider = search_provider(settings)
+    index_enabled = settings.get('enabled', True) and provider is not None
+    if index_enabled:
+        cap = max(1, min(100, settings.get('queries_per_run', 12)))
+        plan.add_rotating(store, provider + ':', configured_queries(settings), 'search_cursor', cap,
+                          search, lambda q: (http, provider, q), social=plan.social_only)
+
+    x = config.get('x', {})
+    if x.get('enabled', True) and os.environ.get('X_BEARER_TOKEN'):
+        cap = max(1, min(10, x.get('queries_per_run', 2)))
+        plan.add_rotating(store, 'x:', configured_queries(x), 'x_search_cursor', cap,
+                          x_search, lambda q: (http, q, x.get('max_results', 25)), social=True)
+    elif x.get('enabled', True) and index_enabled:
+        cap = max(1, min(100, x.get('index_queries_per_run', 3)))
+        plan.add_rotating(store, f'x_index:{provider}:', configured_queries(x, 'index_queries'), 'x_index_cursor', cap,
+                          search, lambda q: (http, provider, q), social=True)
+
+    for s in known.values():
+        plan.add(s['type'] + ':' + s['board'], board, (http, s), True)
+    warning = '' if index_enabled or os.environ.get('X_BEARER_TOKEN') else NO_INDEX_WARNING
+    return plan.tasks, warning
+
+
+def find_official_link(item):
+    """A hiring post that links an ATS job page can be merged with that listing."""
+    for link in re.findall(r"""https?://[^\s<>"']+""", item.get('body', '')):
+        link = link.rstrip(').,;')
         try:
-            with concurrent.futures.ThreadPoolExecutor(max_workers=max(1,min(4,config.get('workers',3)))) as pool:
-                futures={pool.submit(fn,*args):(name,auth) for name,fn,args,auth in tasks}
-                for future in futures:
-                    name,auth=futures[future]
+            if ats_spec(link) and ats_job_url(link):
+                return link
+        except ValueError:
+            continue  # Free-text posts can contain malformed URLs such as "http://[...".
+    return None
+
+
+def save_results(store, config, name, auth, result):
+    """Filter and store one source's items; returns (ids seen, new count)."""
+    profile = config.get('profile', {})
+    ids, new = [], 0
+    for item in result:
+        item['queue'] = queue_for(item, name)
+        if item['queue'] == FRESH and not item.get('official_url'):
+            link = find_official_link(item)
+            if link:
+                item['official_url'] = link
+        if not relevant(item):
+            # Authoritative boards still count it as present so it is not marked closed.
+            previous = store.lookup(canonical(item['url'])) if auth else None
+            if previous:
+                ids.append(previous)
+            continue
+        # Hard cap: never keep a post older than this many days (items with no date are kept).
+        if item.get('published') and not recent(item['published'], days=MAX_POST_AGE_DAYS):
+            continue
+        # Social posts go stale in a day; a monthly Who-is-hiring thread stays current for its whole month.
+        max_age = 35 if name.startswith('hn:') else 7 if name.startswith('linkedin_jobs:') else 1
+        if (item['queue'] == FRESH and item.get('published') and not recent(item['published'], days=max_age)
+                and analyze(item, profile)['fit'] < 65):
+            continue
+        uid, created = store.save(item, name, profile, auth)
+        ids.append(uid)
+        new += int(created)
+    if auth:
+        store.reconcile(name, ids)
+    return ids, new
+
+
+def describe_error(e):
+    if isinstance(e, urllib.error.HTTPError):
+        return 'HTTP ' + str(e.code)
+    if isinstance(e, (ValueError, KeyError)):
+        return str(e)[:150]
+    if isinstance(e, urllib.error.URLError):
+        return str(e.reason)[:140]
+    return type(e).__name__ + ': source unavailable'
+
+
+def summarize(report, store, tasks, started, social_only, previous_posts, index_warning):
+    report.update(finished=now(), ok=sum(s['status'] == 'ok' for s in report['sources']))
+    report['failed'] = len(tasks) - report['ok']
+    report['total_saved'] = store.db.execute('SELECT COUNT(*) FROM jobs').fetchone()[0]
+    social = [s for s in report['sources'] if s['source'].startswith(SOCIAL_PREFIXES)]
+    report['social_queries'] = len(social)
+    report['social_leads'] = sum(s.get('kept', 0) for s in social)
+    platforms = {
+        'LinkedIn': [s for s in social if 'site:linkedin.com' in s['source']],
+        'X': [s for s in social if s['source'].startswith(('x:', 'x_index:'))],
+    }
+    report['social_platforms'] = {
+        name: {'queries': len(found), 'kept': sum(s.get('kept', 0) for s in found),
+               'failed': sum(s['status'] != 'ok' for s in found)}
+        for name, found in platforms.items() if found
+    }
+    by_platform = {}
+    for s in report['sources']:
+        name = focus_sources.platform_of(s['source'])
+        if name:
+            stats = by_platform.setdefault(name, {'searches': 0, 'found': 0, 'new': 0, 'failed': 0, 'errors': []})
+            stats['searches'] += 1
+            stats['found'] += s.get('found', 0)
+            stats['new'] += s.get('new', 0)
+            if s['status'] != 'ok':
+                stats['failed'] += 1
+                stats['errors'] = (stats['errors'] + [s.get('error', '')])[:3]
+    report['platforms'] = by_platform
+    report['social_warning'] = index_warning or (
+        'X is using a public search index. Connect an X API token for direct recent search.'
+        if any(s['source'].startswith('x_index:') for s in social) else '')
+    if social_only:
+        report['posts_archived'] = store.archive_posts(previous_posts) if report['ok'] else 0
+    jobs = store.jobs()
+    store.publish_alerts(jobs)
+    current = [j for j in jobs if j['target_match']
+               and (j['last_seen'] >= started or j['active_watch'])
+               and (j['active_watch'] or j['queue'] != WATCH)]
+    report['digest'] = {group: sum(j['group'] == group for j in current)
+                        for group in ('Apply today', 'Confirm location', 'Watch', 'Excluded')}
+    report['alerts'] = len(store.alerts(jobs))
+
+
+def collect(config, path, http=None, only=None, browser=False):
+    with collection_lock(path):
+        store = Store(path)
+        http = http or HTTP(config)
+        started = now()
+        runid = store.db.execute('INSERT INTO runs(started,summary) VALUES(?,?)', (started, '{}')).lastrowid
+        store.db.commit()
+        try:
+            social_only = (only or '').casefold() == 'social'
+            existing_jobs = store.jobs()
+            tasks, index_warning = plan_tasks(config, store, http, only, existing_jobs, browser)
+            # Before an on-demand social search, remember current posts so they can move to "Old posts".
+            previous_posts = {canonical(post['url']) for job in existing_jobs if FRESH in job['queues']
+                              for post in job['posts']} if social_only else set()
+            report = dict(started=started, sources=[], new=0, refreshed=0, candidates=0, scope=only or 'all')
+            workers = max(1, min(4, config.get('workers', 3)))
+            with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+                futures = {pool.submit(fn, *args): (name, auth) for name, fn, args, auth in tasks}
+                for future in futures:  # Saved in submission order so results are deterministic.
+                    name, auth = futures[future]
                     try:
-                        result=future.result();truncated=False
-                        if isinstance(result,tuple):result,truncated=result
-                        ids=[];new=0
-                        report['candidates']+=len(result)
-                        for item in result:
-                            item['queue'] = queue_for(item,name)
-                            if item['queue'] == FRESH and not item.get('official_url'):
-                                for link in re.findall(r"""https?://[^\s<>"']+""",item.get('body','')):
-                                    link = link.rstrip(').,;')
-                                    if ats_spec(link) and ats_job_url(link):
-                                        item['official_url'] = link
-                                        break
-                            if not relevant(item):
-                                previous = store.lookup(canonical(item['url'])) if auth else None
-                                if previous:
-                                    ids.append(previous)
-                                continue
-                            if (item['queue'] == FRESH and item.get('published') and not recent(item['published'],days=1)
-                                    and analyze(item,config.get('profile',{}))['fit'] < 65):
-                                continue
-                            uid,fresh=store.save(item,name,config.get('profile',{}),auth);ids.append(uid);new+=int(fresh)
-                        if auth:store.reconcile(name,ids)
-                        report['new']+=new;report['refreshed']+=len(ids)-new
-                        note='X page cap reached; more results may exist' if truncated else 'No indexed social matches; coverage is incomplete' if not result and name.startswith(('bing_rss:','brave:','x_index:')) else ''
-                        report['sources'].append(dict(source=name,status='ok',found=len(result),kept=len(ids),note=note))
+                        result, truncated = future.result(), False
+                        if isinstance(result, tuple):
+                            result, truncated = result
+                        report['candidates'] += len(result)
+                        ids, new = save_results(store, config, name, auth, result)
+                        report['new'] += new
+                        report['refreshed'] += len(ids) - new
+                        if getattr(result, 'note', ''):
+                            note = result.note
+                        elif truncated:
+                            note = 'X page cap reached; more results may exist'
+                        elif not result and name.startswith(INDEX_PREFIXES):
+                            note = 'No indexed social matches; coverage is incomplete'
+                        else:
+                            note = ''
+                        report['sources'].append(dict(source=name, status='ok', found=len(result), kept=len(ids), new=new, note=note))
                     except Exception as e:
-                        error='HTTP '+str(e.code) if isinstance(e,urllib.error.HTTPError) else str(e)[:150] if isinstance(e,(ValueError,KeyError)) else str(e.reason)[:140] if isinstance(e,urllib.error.URLError) else type(e).__name__+': source unavailable'
-                        report['sources'].append(dict(source=name,status='error',error=error))
-            report.update(finished=now(),ok=sum(s['status']=='ok' for s in report['sources']))
-            report['failed']=len(tasks)-report['ok'];report['total_saved']=store.db.execute('SELECT COUNT(*) FROM jobs').fetchone()[0]
-            social=[s for s in report['sources'] if s['source'].startswith(('bing_rss:','brave:','x:','x_index:'))]
-            report['social_queries']=len(social);report['social_leads']=sum(s.get('kept',0) for s in social)
-            platforms = {
-                'LinkedIn':[s for s in social if 'site:linkedin.com' in s['source']],
-                'X':[s for s in social if s['source'].startswith(('x:','x_index:'))],
-            }
-            report['social_platforms'] = {
-                name:{'queries':len(found),'kept':sum(s.get('kept',0) for s in found),
-                      'failed':sum(s['status']!='ok' for s in found)}
-                for name,found in platforms.items() if found
-            }
-            report['social_warning'] = ('X is using a public search index. Connect an X API token for direct recent search.'
-                                        if any(s['source'].startswith('x_index:') for s in social) else '')
-            if social_only:
-                report['posts_archived'] = store.archive_posts(previous_posts) if report['ok'] else 0
-            store.publish_alerts()
-            current = [j for j in store.jobs() if j['target_match']
-                       and (j['last_seen'] >= started or j['active_watch'])
-                       and (j['active_watch'] or j['queue'] != WATCH)]
-            report['digest'] = {group:sum(j['group']==group for j in current)
-                                for group in ('Apply today','Confirm location','Watch','Excluded')}
-            report['alerts'] = len(store.alerts())
-            store.db.execute('UPDATE runs SET finished=?,summary=? WHERE id=?',(now(),json.dumps(report),runid));store.db.commit();return report
-        finally:store.close()
+                        report['sources'].append(dict(source=name, status='error', error=describe_error(e)))
+            summarize(report, store, tasks, started, social_only, previous_posts, index_warning)
+            store.db.execute('UPDATE runs SET finished=?,summary=? WHERE id=?', (now(), json.dumps(report), runid))
+            store.db.commit()
+            return report
+        finally:
+            store.close()

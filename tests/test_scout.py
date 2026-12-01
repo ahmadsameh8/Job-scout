@@ -101,7 +101,8 @@ class AdapterTests(unittest.TestCase):
 
         config = json.loads((Path(__file__).resolve().parents[1]/'config.json').read_text())
         config = {name:config[name] for name in ('search','x')}
-        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ,{'X_BEARER_TOKEN':'','BRAVE_API_KEY':''}):
+        config['search'] = {**config['search'], 'provider': 'bing_rss'}  # opt-in public index
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ,{'X_BEARER_TOKEN':'','BRAVE_API_KEY': '', 'SERPER_API_KEY': '', 'SERPAPI_API_KEY': ''}):
             path = Path(tmp)/'jobs.sqlite'
             report = collect(config,path,PublicIndex())
             self.assertEqual(report['social_platforms']['LinkedIn']['kept'],3)
@@ -127,8 +128,10 @@ class AdapterTests(unittest.TestCase):
         config = json.loads((Path(__file__).resolve().parents[1]/'config.json').read_text())
         roles_path = Path(__file__).resolve().parents[1]/'static'/'social-roles.json'
         roles = {title for group in json.loads(roles_path.read_text()).values() for title in group}
+        config['focused'] = False  # legacy all-sources mode
+        config['search'] = {**config['search'], 'provider': 'bing_rss'}  # opt-in public index
         index = Index()
-        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ,{'X_BEARER_TOKEN':'','BRAVE_API_KEY':''}):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ,{'X_BEARER_TOKEN':'','BRAVE_API_KEY': '', 'SERPER_API_KEY': '', 'SERPAPI_API_KEY': ''}):
             report = collect(config,Path(tmp)/'jobs.sqlite',index,only='social')
         for site in ('linkedin.com/jobs/view', 'linkedin.com/posts', 'x.com'):
             queries = [query for query in index.queries if query.startswith('site:' + site + ' ')]
@@ -164,7 +167,7 @@ class AdapterTests(unittest.TestCase):
                                 for post in (old_url,new_url))
                 return '<rss><channel>'+items+'</channel></rss>',url
 
-        config = {'search':{'queries':['site:linkedin.com/jobs/view remote AI engineer']},'x':{'enabled':False}}
+        config = {'search':{'provider':'bing_rss','queries':['site:linkedin.com/jobs/view remote AI engineer']},'x':{'enabled':False}}
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp)/'jobs.sqlite'
             store = Store(path)
@@ -190,7 +193,7 @@ class AdapterTests(unittest.TestCase):
                 return '<rss><channel></channel></rss>',url
 
         index = Index()
-        config = {'search':{'queries':['site:linkedin.com/jobs/view remote AI engineer']},'x':{'enabled':False}}
+        config = {'search':{'provider':'bing_rss','queries':['site:linkedin.com/jobs/view remote AI engineer']},'x':{'enabled':False}}
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp)/'jobs.sqlite'
             store = Store(path)
@@ -235,7 +238,7 @@ class AdapterTests(unittest.TestCase):
         class H:
             def get(self,url):return ('<rss><channel><item><title>AI Engineer Toronto</title><link>https://linkedin.com/posts/a-activity-123-x</link><description>Python RAG hiring Canada</description></item></channel></rss>',url)
         with tempfile.TemporaryDirectory() as d:
-            db=Path(d)/'test.sqlite';config={'profile':PROFILE,'search':{'queries_per_run':1,'queries':['site:linkedin.com/posts Toronto AI','site:linkedin.com/posts Canada AI']}}
+            db=Path(d)/'test.sqlite';config={'profile':PROFILE,'search':{'provider':'bing_rss','queries_per_run':1,'queries':['site:linkedin.com/posts Toronto AI','site:linkedin.com/posts Canada AI']}}
             self.assertEqual(collect(config,db,H())['new'],1);s=Store(db);self.assertEqual(s.setting('search_cursor'),'1');uid=s.jobs()[0]['id'];s.update(uid,'shortlisted');s.close()
             self.assertEqual(collect(config,db,H())['new'],0);s=Store(db);self.assertEqual(s.jobs()[0]['status'],'shortlisted');s.close()
 

@@ -42,7 +42,7 @@ class DashboardTests(unittest.TestCase):
         with self.assertRaises(urllib.error.HTTPError) as e:self.client.open(self.base+'/api/jobs')
         self.assertEqual(e.exception.code,401)
     def test_static_and_json_endpoints(self):
-        for path in ['/','/app.js','/style.css','/api/jobs','/api/runs','/export.csv']:
+        for path in ['/','/app.js','/style.css','/api/jobs','/api/runs','/api/dashboard','/export.csv']:
             with self.request(path) as r:self.assertEqual(r.status,200);self.assertTrue(r.read());self.assertIn("frame-ancestors 'none'",r.headers['Content-Security-Policy'])
     def test_application_notes_persist(self):
         with self.request('/api/status',{'id':self.uid,'status':'applied','notes':'Contacted founder'}) as r:self.assertEqual(r.status,200)
@@ -52,6 +52,11 @@ class DashboardTests(unittest.TestCase):
         with self.request('/api/status',{'id':self.uid,'status':'rejected'}) as r:self.assertEqual(r.status,200)
         with self.request('/api/jobs') as r:rejected=json.load(r)['jobs'][0]
         self.assertEqual(rejected['applied_at'],j['applied_at'])
+    def test_dashboard_combines_payload(self):
+        with self.request('/api/dashboard') as r:data=json.load(r)
+        self.assertEqual({'board','jobs','runs','alerts','metrics','collection'},set(data))
+        self.assertEqual(data['metrics']['days'],14)
+        self.assertFalse(data['collection']['active'])
     def test_cross_site_rejected(self):
         with self.assertRaises(urllib.error.HTTPError) as e:self.request('/api/status',{'id':self.uid},headers={'Origin':'https://evil.example'})
         self.assertEqual(e.exception.code,403)

@@ -1,6 +1,57 @@
 {
+  "focused": true,
+  "max_age_days": 7,
+  "max_years": 4,
+  "roles": [
+    "AI engineer",
+    "machine learning engineer",
+    "LLM engineer",
+    "NLP engineer",
+    "generative AI engineer"
+  ],
+  "linkedin": {
+    "enabled": true,
+    "days": 7,
+    "pages": 1,
+    "locations": [
+      {
+        "location": "Egypt"
+      },
+      {
+        "location": "Worldwide",
+        "remote": true
+      },
+      {
+        "location": "European Union",
+        "remote": true
+      }
+    ],
+    "max_details": 40
+  },
+  "google": {
+    "enabled": true,
+    "templates": [
+      "\"{role}\" ({employer_sites}) (remote OR Egypt OR worldwide OR EMEA)",
+      "site:linkedin.com/posts \"{role}\" hiring (remote OR Egypt OR worldwide)"
+    ]
+  },
+  "host_delays": {
+    "www.linkedin.com": 4
+  },
+  "x": {
+    "enabled": true,
+    "queries_per_run": 2,
+    "max_results": 25,
+    "index_queries_per_run": 3,
+    "index_queries_templates": [
+      "site:x.com \"{role}\" (hiring OR recruiting) (remote OR worldwide OR \"work from anywhere\" OR Egypt OR Austria OR Poland OR Europe OR EMEA OR Canada OR USA)"
+    ],
+    "queries_templates": [
+      "\"{role}\" (hiring OR recruiting OR \"join our team\") (remote OR worldwide OR \"work from anywhere\" OR Egypt OR Austria OR Poland OR Europe OR Canada OR USA OR EMEA) -is:retweet lang:en"
+    ],
+    "google_template": "site:x.com \"{role}\" hiring (remote OR Egypt OR worldwide)"
+  },
   "profile": {
-    "name": "Ahmad Abdelaal",
     "target_max_years": 3,
     "skills": [
       {
@@ -104,7 +155,7 @@
       }
     ]
   },
-  "http_timeout": 10,
+  "http_timeout": 30,
   "per_host_delay": 0.8,
   "workers": 3,
   "boards": [
@@ -157,14 +208,169 @@
       "type": "ashby",
       "board": "a2zradiology",
       "company": "a2z Radiology AI"
+    },
+    {
+      "type": "greenhouse",
+      "board": "canonical",
+      "company": "Canonical"
+    },
+    {
+      "type": "greenhouse",
+      "board": "gitlab",
+      "company": "GitLab"
+    },
+    {
+      "type": "ashby",
+      "board": "harvey",
+      "company": "Harvey"
+    },
+    {
+      "type": "ashby",
+      "board": "perplexity",
+      "company": "Perplexity"
+    },
+    {
+      "type": "ashby",
+      "board": "cursor",
+      "company": "Cursor"
+    },
+    {
+      "type": "ashby",
+      "board": "cognition",
+      "company": "Cognition"
+    },
+    {
+      "type": "ashby",
+      "board": "deepgram",
+      "company": "Deepgram"
+    },
+    {
+      "type": "ashby",
+      "board": "synthesia",
+      "company": "Synthesia"
+    },
+    {
+      "type": "ashby",
+      "board": "writer",
+      "company": "Writer"
+    },
+    {
+      "type": "ashby",
+      "board": "n8n",
+      "company": "n8n"
+    },
+    {
+      "type": "ashby",
+      "board": "baseten",
+      "company": "Baseten"
+    },
+    {
+      "type": "ashby",
+      "board": "llamaindex",
+      "company": "LlamaIndex"
+    },
+    {
+      "type": "ashby",
+      "board": "pinecone",
+      "company": "Pinecone"
+    },
+    {
+      "type": "ashby",
+      "board": "weaviate",
+      "company": "Weaviate"
+    },
+    {
+      "type": "ashby",
+      "board": "poolside",
+      "company": "Poolside"
+    },
+    {
+      "type": "ashby",
+      "board": "unstructured",
+      "company": "Unstructured"
+    },
+    {
+      "type": "ashby",
+      "board": "dust",
+      "company": "Dust"
+    },
+    {
+      "type": "ashby",
+      "board": "photoroom",
+      "company": "Photoroom"
+    },
+    {
+      "type": "ashby",
+      "board": "runway",
+      "company": "Runway"
+    },
+    {
+      "type": "ashby",
+      "board": "decagon",
+      "company": "Decagon"
+    },
+    {
+      "type": "ashby",
+      "board": "sierra",
+      "company": "Sierra"
+    },
+    {
+      "type": "ashby",
+      "board": "vapi",
+      "company": "Vapi"
+    },
+    {
+      "type": "greenhouse",
+      "board": "scaleai",
+      "company": "Scale AI"
+    },
+    {
+      "type": "greenhouse",
+      "board": "xai",
+      "company": "xAI"
+    },
+    {
+      "type": "greenhouse",
+      "board": "databricks",
+      "company": "Databricks"
+    },
+    {
+      "type": "greenhouse",
+      "board": "stabilityai",
+      "company": "Stability AI"
+    },
+    {
+      "type": "greenhouse",
+      "board": "grafanalabs",
+      "company": "Grafana Labs"
+    },
+    {
+      "type": "greenhouse",
+      "board": "elastic",
+      "company": "Elastic"
     }
   ],
+  "himalayas": {
+    "enabled": true,
+    "country": "Egypt",
+    "pages": 2,
+    "queries": [
+      "machine learning",
+      "AI engineer",
+      "LLM",
+      "NLP",
+      "research engineer",
+      "applied scientist",
+      "MLOps",
+      "generative AI"
+    ]
+  },
   "pages": [
     {
       "url": "https://www.erthdev.com/en/careers/ai-ml-engineer",
       "title": "AI / ML Engineer",
       "company": "ErthDev",
-      "location": "Egypt \u2014 Fully Remote",
+      "location": "Egypt — Fully Remote",
       "employment_type": "Part-time"
     },
     {
@@ -195,18 +401,6 @@
     "queries_templates": [
       "site:linkedin.com/jobs/view \"{role}\" (remote OR worldwide OR Egypt OR Cairo OR Austria OR Vienna OR Poland OR Warsaw OR Europe OR EMEA OR Canada OR \"United States\" OR USA)",
       "site:linkedin.com/posts \"{role}\" hiring (remote OR worldwide OR Egypt OR Cairo OR Austria OR Vienna OR Poland OR Warsaw OR Europe OR EMEA OR Canada OR USA)"
-    ]
-  },
-  "x": {
-    "enabled": true,
-    "queries_per_run": 2,
-    "max_results": 25,
-    "index_queries_per_run": 3,
-    "index_queries_templates": [
-      "site:x.com \"{role}\" (hiring OR recruiting) (remote OR worldwide OR \"work from anywhere\" OR Egypt OR Austria OR Poland OR Europe OR EMEA OR Canada OR USA)"
-    ],
-    "queries_templates": [
-      "\"{role}\" (hiring OR recruiting OR \"join our team\") (remote OR worldwide OR \"work from anywhere\" OR Egypt OR Austria OR Poland OR Europe OR Canada OR USA OR EMEA) -is:retweet lang:en"
     ]
   },
   "rss_feeds": [],
@@ -243,6 +437,64 @@
       "team": "Creator campaign and AI agent engineering teams."
     }
   ],
-  "interval_hours": 4,
-  "max_response_bytes": 20000000
+  "max_response_bytes": 20000000,
+  "job_boards": {
+    "enabled": true,
+    "remotive_queries": [
+      "machine learning",
+      "AI engineer"
+    ],
+    "remoteok_tags": [
+      "machine-learning",
+      "ai",
+      "nlp"
+    ],
+    "hn_queries": [
+      "machine learning",
+      "LLM",
+      "AI"
+    ],
+    "jobicy_tags": [
+      "machine learning",
+      "ai",
+      "nlp"
+    ],
+    "wwr_categories": [
+      "remote-programming-jobs",
+      "remote-back-end-programming-jobs",
+      "remote-full-stack-programming-jobs"
+    ]
+  },
+  "browser_scan": {
+    "enabled": false,
+    "channel": "chrome",
+    "pause_seconds": 0,
+    "max_queries_per_site": 4,
+    "seconds_between_pages": [
+      3,
+      6
+    ],
+    "queries": [
+      "machine learning engineer",
+      "AI engineer",
+      "LLM engineer",
+      "NLP engineer"
+    ],
+    "sites": [
+      {
+        "name": "LinkedIn jobs (public, logged out)",
+        "enabled": true,
+        "url": "https://www.linkedin.com/jobs/search/?keywords={q}&location=Worldwide&f_WT=2&f_TPR=r604800&sortBy=DD",
+        "card": "ul.jobs-search__results-list li",
+        "fields": {
+          "title": ".base-search-card__title",
+          "company": ".base-search-card__subtitle",
+          "location": ".job-search-card__location",
+          "link": "a.base-card__full-link",
+          "date": "time"
+        }
+      }
+    ],
+    "executable_path": "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser"
+  }
 }
